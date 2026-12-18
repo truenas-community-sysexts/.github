@@ -28,7 +28,7 @@ Trains matter because TrueNAS changes between them in ways that affect these pac
 1. Reads your TrueNAS version and works out your train.
 2. For driver sysexts (coral, hailo, memryx), also reads your running kernel (`uname -r`). A kernel module only loads on the exact kernel it was built for, so this is the first filter.
 3. Finds published releases approved for your train, and takes the newest.
-4. Downloads that release's image, checks it against the release's checksum, and runs **that release's own installer**, not the newest code in the repo. So the installer you run is the one that was tested.
+4. Runs **that release's own installer**, not the newest code in the repo. So the installer you run is the one that was tested. Most releases carry a prebuilt image, which is checked against the release's checksum. nvidia-driver-support releases carry none: NVIDIA's license bars redistributing the driver, so its installer builds the image on your system.
 5. Sets up persistence, so the sysext survives reboots and TrueNAS updates.
 
 To install one exact build instead, pin it. This skips the approval check and is how a tester installs a build under test:
@@ -39,7 +39,7 @@ curl -fsSL .../main/get.sh | sudo bash -s -- --release=TAG
 
 ## What "approved" means
 
-Every new build is published as a **pre-release** and opens a hardware-test issue. Closing that issue as completed is the sign-off, and it records approval for that build's train in the release notes, as a line like:
+Every new build is published as a **pre-release** and opens a hardware-test issue for each train it targets. Closing that issue as completed is the sign-off, and it records approval for that build's train in the release notes, as a line like:
 
 ```
 <!-- verified-train: 27 -->
@@ -51,7 +51,7 @@ So:
 - A signed-off build becomes a full release, whether it was tested on a stable train or a preview (beta/RC) one. A stable system still never installs a preview build.
 - GitHub's **Latest** badge marks the newest signed-off build on any train. The installers never select by it; they pick the newest build approved for your train.
 - Builds that were promoted before this scheme started count for every train. Nothing that used to install stopped installing.
-- A build rejected during testing (its issue closed as "not planned") is never installed by anyone.
+- A build rejected during testing (its issue closed as "not planned") is never installed on that train. Where a build has one issue per train, a pass on another train still releases it there.
 
 ## When nothing is approved yet
 
@@ -75,7 +75,7 @@ Hardware test: Coral TPU driver Gasket 1.0-18.4 | TrueNAS 25.10.7 (kernel 6.12.1
 
 The issue body is a step-by-step procedure: pre-checks, install, verify, reboot and re-verify, each with the exact commands and the output to expect. Run it, comment with what you saw, and close the issue as completed if it worked. That single act is what releases the build to everyone else on your train.
 
-If it did not work, comment with the details and close it as "not planned" instead. That is just as useful: it keeps a broken build away from other people's systems.
+If it did not work, comment with the details and close it as "not planned" instead. That is just as useful: it keeps a broken build away from other people's systems on your train.
 
 ## Uninstalling
 

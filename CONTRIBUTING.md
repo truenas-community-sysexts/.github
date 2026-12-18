@@ -30,7 +30,7 @@ We'd rather have a 10-line conversation than a 500-line cleanup.
 ## Quality bar for every PR
 
 - **You've read what you're submitting, every line.** If a reviewer asks "why is this here?", "couldn't you do this without the loop?", or "what happens if X is missing?", you can answer.
-- **You've tested it.** For non-trivial changes, run a build (`workflow_dispatch` on the relevant build workflow makes this easy) and exercise the affected install / uninstall / runtime path on real hardware. If you genuinely can't test something, say so explicitly in the PR description, don't hide it.
+- **You've tested it.** For non-trivial changes, run a build (`workflow_dispatch` on the relevant build workflow makes this easy; nvidia-driver-support builds on the TrueNAS host instead, see below) and exercise the affected install / uninstall / runtime path on real hardware. If you genuinely can't test something, say so explicitly in the PR description, don't hide it.
 - **The diff is scoped to what the PR claims to change.** No drive-by reformatting, no "while I was in there" refactors of untouched code, no new abstractions that don't carry their weight for this specific change.
 - **Comments explain *why*, not *what*.** Self-explanatory code shouldn't be narrated. `# Loop through items` above `for item in items:` should be deleted, not committed.
 - **No speculative abstractions.** Helper functions used once, parameters added "for future use," base classes with one subclass: strip them.
@@ -60,7 +60,7 @@ If you don't have access to a repo's target hardware, that's fine, you can still
 
 ### How a build reaches users: per-train sign-off
 
-Every build is published as a **pre-release** and opens a hardware-test issue per supported TrueNAS train (25.10, and 27 for every 27.x including RCs; TrueNAS 26 was renamed 27 at its first RC). Closing a train's issue as **completed** is the sign-off: it records that build as approved for that train, makes it a full release (whichever train it was tested on), and only then does it install on that train's systems. GitHub's **Latest** is the newest signed-off build on any train. Closing as **not planned** rejects it, and it never installs.
+Every build is published as a **pre-release** and opens hardware-test issues for its TrueNAS trains (25.10, and 27 for every 27.x including RCs; TrueNAS 26 was renamed 27 at its first RC). hailo8-support, coral-pcie-support and memryx-mx3-support build per kernel, so each build gets one issue, for its own train; the other repos open one per supported train. Closing a train's issue as **completed** is the sign-off: it records that build as approved for that train, makes it a full release (whichever train it was tested on), and only then does it install on that train's systems. GitHub's **Latest** is the newest signed-off build on any train. Closing as **not planned** records nothing, so the build never installs on that train (a sign-off on another train still approves it there).
 
 A few consequences worth knowing:
 
@@ -68,11 +68,11 @@ A few consequences worth knowing:
 - **Nothing untested installs anywhere**, stable or beta. If nothing is approved for a system's train yet, the installer stops and names the waiting test issue rather than installing something unverified. Releases approved before this scheme count for every train.
 - **The installer is gated too.** `get.sh` runs the approved release's own install scripts, not the latest code on `main`, so script changes are hardware-tested like everything else.
 - **There is no way to publish straight to users.** The manual "publish to Latest" override was removed on purpose.
-- Testing your own branch end to end is still easy: dispatch the build workflow, then install the resulting pre-release with `get.sh --release=TAG`, which pins it and skips the approval check.
+- Testing your own branch end to end is still easy: dispatch the build workflow, then install the resulting pre-release with `get.sh --release=TAG`, which pins it and skips the approval check. nvidia-driver-support is the exception: its `build-sysext.yml` is a CI smoke test that publishes nothing, and `release.yml` cuts the releases. Run `scripts/install-nvidia-driver.sh` from a checkout of your branch on the TrueNAS host; it builds the driver there and uses the local scripts and catalog.
 
 [docs/how-releases-work.md](docs/how-releases-work.md) explains the same thing for users, and is the page to point people at when they ask why an install refused.
 
-Test reports are contributions too: if you own target hardware, commenting on a repo's open `hardware-test` issues with your results is one of the most useful things you can do here, no code required.
+Test reports are contributions too: if you own target hardware, commenting on a repo's open `hardware-test` issues (`preview-hardware-test` for TrueNAS betas and RCs) with your results is one of the most useful things you can do here, no code required.
 
 ## Review process
 
