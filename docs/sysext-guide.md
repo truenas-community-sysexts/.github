@@ -19,12 +19,14 @@ Anyone building a sysext for TrueNAS SCALE -- whether it's an NVIDIA driver, an 
 
 TrueNAS does not use the standard `systemd-sysext merge` path (`/var/lib/extensions/`). The working pattern is:
 
-1. Place `<name>.raw` at `/usr/share/truenas/sysext-extensions/<name>.raw`
+1. Keep `<name>.raw` on a ZFS data pool, e.g. `/mnt/<pool>/.config/<your-project>/<name>.raw`
 2. Symlink it into a directory `systemd-sysext` scans -- either `/etc/extensions/<name>.raw` (persistent) or `/run/extensions/<name>.raw` (tmpfs)
 3. `systemd-sysext refresh`
 4. `ldconfig`
 
-Both `/etc/extensions/` and `/run/extensions/` are scanned by `systemd-sysext`, and projects in this org use both. nvidia-mig-support symlinks into `/etc/extensions/`; hailo8-support and coral-pcie-support symlink into `/run/extensions/`. The two differ in how long the symlink lasts, and the difference matters more than it first appears -- see [Search-path persistence: reboots vs updates](#search-path-persistence-reboots-vs-updates) below.
+TrueNAS's own sysexts live in `/usr/share/truenas/sysext-extensions/` instead. Only a sysext that replaces one of those needs to go there (see [Replacing a stock sysext](#replacing-a-stock-sysext-the-usr-swap)).
+
+Both `/etc/extensions/` and `/run/extensions/` are scanned by `systemd-sysext`, and projects in this org use both. nvidia-mig-support symlinks into `/etc/extensions/`; hailo8-support, coral-pcie-support, memryx-mx3-support, cli-tools and prometheus-exporters symlink into `/run/extensions/`. The two differ in how long the symlink lasts, and the difference matters more than it first appears -- see [Search-path persistence: reboots vs updates](#search-path-persistence-reboots-vs-updates) below.
 
 ### Search-path persistence: reboots vs updates
 
@@ -77,13 +79,13 @@ Most sysexts need to compile kernel modules against TrueNAS's kernel headers. Th
 
 ```
 TrueNAS ISO / .update file
-  -> TrueNAS-SCALE.update (outer squashfs)
+  -> TrueNAS-SCALE.update (outer squashfs; named TrueNAS.update from 26 on)
     -> rootfs.squashfs (inner squashfs)
       -> usr/src/linux-headers-*
       -> usr/lib/modules/*/
 ```
 
-Extract them with `unsquashfs` (twice), then compile your module against the extracted headers. This is much faster than rebuilding TrueNAS from source. For a detailed walkthrough of the full `scale-build` approach (which this method replaces), see the [HomeLabProject blog post on building NVIDIA vGPU driver extensions](https://www.homelabproject.cc/posts/truenas/truenas-build-nvidia-vgpu-driver-extensions-systemd-sysext/) and the [CodeZ.one guide on adding drivers to TrueNAS](https://www.codez.one/adding-your-driver-to-truenas/).
+Look for either outer name: a build that only knows `TrueNAS-SCALE.update` finds nothing in a 26 or 27 image. Extract them with `unsquashfs` (twice), then compile your module against the extracted headers. This is much faster than rebuilding TrueNAS from source. For a detailed walkthrough of the full `scale-build` approach (which this method replaces), see the [HomeLabProject blog post on building NVIDIA vGPU driver extensions](https://www.homelabproject.cc/posts/truenas/truenas-build-nvidia-vgpu-driver-extensions-systemd-sysext/) and the [CodeZ.one guide on adding drivers to TrueNAS](https://www.codez.one/adding-your-driver-to-truenas/).
 
 **Watch out for kernel version naming.** TrueNAS uses non-standard header package names (e.g., `linux-headers-truenas-production-amd64`) that differ from the actual kernel release string (e.g., `6.12.33-production+truenas`). Always verify the real kernel version from `include/config/kernel.release` or the `/lib/modules/` directory names inside the extracted rootfs. Prefer the "production" variant over "debug" when both exist.
 
@@ -124,7 +126,7 @@ TrueNAS is based on Debian. The kernel modules you compile must be linked agains
 - TrueNAS based on Debian Bookworm: use `ubuntu-22.04`
 - TrueNAS based on Debian Trixie: use `ubuntu-24.04`
 
-You can resolve this dynamically by fetching TrueNAS's GITMANIFEST for the target version, reading the Debian release, and mapping to a runner. Hard-coding a runner works but will silently break when TrueNAS rebases to a new Debian -- unless the runner choice is driven by a build requirement rather than the target's Debian base. nvidia-mig-support deliberately hardcodes `ubuntu-24.04` because its build needs GCC 14 regardless of the target kernel; that tradeoff is documented in its `docs/build-ci-notes.md`.
+Older trains published a GITMANIFEST next to each ISO, which named the Debian release, so a build could map it to a runner. TrueNAS 27 publishes none, and neither do preview (BETA/RC) ISOs. The org repos that compile kernel modules (hailo8-support, coral-pcie-support, memryx-mx3-support) therefore pin a runner per train in `.github/tracked-versions.json`, and adding a train means choosing its runner. A runner hard-coded in the workflow instead will silently break when TrueNAS rebases to a new Debian -- unless the runner choice is driven by a build requirement rather than the target's Debian base. nvidia-driver-support always builds on Ubuntu 24.04 (the CI runner, and an `ubuntu:24.04` container on the user's host) because its build needs GCC 14 regardless of the target kernel.
 
 ### Compiler compatibility
 
@@ -193,15 +195,15 @@ done
 
 ## Surviving reboots and TrueNAS updates
 
-TrueNAS updates replace the rootfs, wiping everything in `/usr`. Any sysext placed there is gone. If your project doesn't handle persistence, it will silently break after every OS update.
+TrueNAS updates replace the rootfs, wiping everything in `/usr`, and recreate `/etc` (see [Search-path persistence](#search-path-persistence-reboots-vs-updates)). Any sysext or symlink placed there is gone. If your project doesn't handle persistence, it will silently break after every OS update.
 
-### The PREINIT + pool backup pattern
+### The PREINIT + data-pool pattern
 
-This is the approach most community projects have settled on:
+Six of the seven org repos (all but nvidia-driver-support) use this:
 
-1. **At install time**, copy the sysext to a ZFS data pool:
+1. **At install time**, store the sysext only on a ZFS data pool. Nothing is copied to the boot pool:
    ```
-   /mnt/<pool>/.config/<your-project>/your-sysext.raw
+   /mnt/<pool>/.config/<your-project>/<name>.raw
    ```
 
 2. **Register a PREINIT script** via TrueNAS middleware:
@@ -216,27 +218,23 @@ This is the approach most community projects have settled on:
    ```
 
 3. **The PREINIT script** runs on every boot (after ZFS pools mount, before apps start):
-   - Compares SHA256 of the installed sysext vs the pool backup
-   - If different (TrueNAS updated and restored the stock version): temporarily makes `/usr` writable, copies from backup, restores readonly
-   - Creates the `/run/extensions/` symlink (always needed -- tmpfs is wiped on reboot)
+   - Symlinks `/run/extensions/<name>.raw` (or `/etc/extensions/<name>.raw`) directly to the data-pool path. A reboot clears `/run`, and an update or major upgrade recreates `/etc`, so the link must be rebuilt rather than trusted.
    - Runs `systemd-sysext refresh` + `ldconfig`
-   - Loads kernel modules
+   - Loads kernel modules or starts the sysext's units
 
 The PREINIT DB entry itself survives TrueNAS updates because it's stored in the middleware database, not on the filesystem.
 
-### Additive sysexts can skip the boot pool entirely
+Because `/usr/share/truenas/sysext-extensions/` is only a storage location and not a search path (see [Search-path persistence](#search-path-persistence-reboots-vs-updates)), the symlink can point straight at the data pool, and `systemd-sysext` loop-mounts the squashfs from there. This removes every write to the boot pool: no `zfs set readonly=off` on `/usr`, no copy into `/usr`, and no checksum-compare-and-restore step (there is only one copy, so nothing can drift across an update). The PREINIT shrinks to roughly one `ln -sf` plus a refresh.
 
-The pattern above copies the `.raw` into `/usr/share/truenas/sysext-extensions/`, which means unlocking and re-locking the readonly `/usr` dataset on every install and on every restore. An **additive** sysext, one that does not replace a stock TrueNAS sysext, does not need the boot-pool copy at all.
+### Replacing a stock sysext: the /usr swap
 
-Because `/usr/share/truenas/sysext-extensions/` is only a storage location and not a search path (see [Search-path persistence](#search-path-persistence-reboots-vs-updates)), the activation symlink can point straight at the `.raw` on the data pool:
+The data-pool pattern only works for additive sysexts. If your sysext **replaces** a stock one (same `extension-release` name, e.g. a full NVIDIA driver replacing TrueNAS's `nvidia.raw`), two sysexts cannot both publish that name, so the replacement has to take the stock file's place in `/usr`. nvidia-driver-support does this:
 
-1. Store the `.raw` only on the data pool: `/mnt/<pool>/.config/<your-project>/<name>.raw`
-2. On each boot, the PREINIT symlinks `/run/extensions/<name>.raw` directly to that data-pool path
-3. `systemd-sysext refresh` + `ldconfig`
+1. **At install time**, it saves the custom `nvidia.raw` to the data pool (`/mnt/<pool>/.config/nvidia-gpu/nvidia.raw`), toggles NVIDIA off through the middleware (see [NVIDIA-specific: toggle via middleware](#nvidia-specific-toggle-via-middleware)), unlocks `/usr`, and copies it over `/usr/share/truenas/sysext-extensions/nvidia.raw`.
+2. **An update brings the stock file back**, because `/usr` is replaced.
+3. **The PREINIT script** compares the SHA256 of the live `nvidia.raw` with the pool copy. If they differ, it unmerges, makes `/usr` writable, copies the pool copy back, restores readonly, relinks `/etc/extensions/nvidia.raw`, and merges.
 
-This removes every write to the boot pool: no `zfs set readonly=off` on `/usr`, no copy into `/usr`, and no checksum-compare-and-restore step (there is only one copy, so nothing can drift across an update). The PREINIT shrinks to roughly one `ln -sf` plus a refresh, and `systemd-sysext` loop-mounts the squashfs straight off the data-pool path. nvidia-mig-support's lightweight MIG sysext already keeps its `.raw` only on the data pool this way.
-
-This only applies to additive sysexts. If your sysext **replaces** a stock one (same `extension-release` name, e.g. a full nvidia driver replacing TrueNAS's `nvidia.raw`), two sysexts cannot both publish that name, so you still need the swap-and-restore-in-`/usr` approach described in [NVIDIA-specific: toggle via middleware](#nvidia-specific-toggle-via-middleware).
+Treat a failed hash as a mismatch and restore: two empty strings compare equal, so a bare equality check skips the restore exactly when something is already wrong. Use the trap from [Install script best practices](#install-script-best-practices) in the PREINIT too, so a signal mid-restore never leaves `/usr` writable.
 
 ### Why PREINIT and not POSTINIT
 
@@ -259,8 +257,8 @@ Install scripts should auto-detect the right ZFS data pool for persistent storag
 
 Two constraints on wherever you land:
 
-- **It must be a ZFS data pool under `/mnt`, never `/usr`.** `/usr` is wiped on every TrueNAS update -- that is the whole reason the backup exists -- so a backup placed there disappears exactly when it is needed. If you accept an arbitrary `--persist-path`, reject paths under `/usr` outright.
-- **The install path must match where the PREINIT script looks at boot.** The boot script finds its backup by scanning a fixed location (typically a `/mnt/*/.config/<your-project>/` glob). If you let the user point persistent storage somewhere that glob doesn't cover, the install succeeds but the boot-time restore silently finds nothing, and the sysext vanishes on the next update. Constrain `--persist-path` to the shape the PREINIT script scans, rather than trusting any path.
+- **It must be a ZFS data pool under `/mnt`, never `/usr`.** `/usr` is wiped on every TrueNAS update -- that is the whole reason the pool copy exists -- so a copy placed there disappears exactly when it is needed. If you accept an arbitrary `--persist-path`, reject paths under `/usr` outright.
+- **The install path must match where the PREINIT script looks at boot.** The boot script finds its `.raw` by scanning a fixed location (typically a `/mnt/*/.config/<your-project>/` glob). If you let the user point persistent storage somewhere that glob doesn't cover, the install succeeds but the boot-time step silently finds nothing, and the sysext vanishes on the next reboot or update. Constrain `--persist-path` to the shape the PREINIT script scans, rather than trusting any path.
 
 ## Version management
 
@@ -281,46 +279,51 @@ Keep all tracked versions in one file (e.g., `.github/tracked-versions.json`) ra
 
 ## Release strategy
 
-### Tagged releases with version encoding
+### Release tags
 
-Encode both the TrueNAS version and the driver version in the release tag:
+Put in the tag what decides whether a build can load, and end it with the workflow run number so every tag is unique and builds sort in order. The org repos use three shapes:
 
-```
-v<truenas-version>-<driver><driver-version>
-```
+- `k<kernel>-<driver><version>-r<run>` (hailo8-support, coral-pcie-support, memryx-mx3-support), e.g. `k6.12.105-gasket1.0-18.4-r14`. A kernel module only loads on the exact kernel it was built for, so a build is kernel-exact and the kernel leads the tag. `get.sh` only considers builds for the running kernel (`uname -r`).
+- `v<date>-r<run>` (cli-tools, prometheus-exporters), e.g. `v2026.12.18-r12`. These ship plain userspace binaries, so one release works on every TrueNAS version.
+- `v<run>` (nvidia-driver-support, nvidia-mig-support). An nvidia-driver-support release is a snapshot of the install tooling and driver catalog, and the driver itself is built on the user's host. The MIG sysext is driver- and kernel-agnostic.
 
-This makes it immediately clear what each release targets, and allows install scripts to find matching releases via the GitHub API.
+None of them puts a TrueNAS version in the tag. Which TrueNAS train a build is approved for is recorded at sign-off, not at build time (see [Human-gated promotion, per train](#human-gated-promotion-per-train)).
 
 ### Self-contained releases
 
 Each release should carry everything needed for installation. An install script downloading a release should not need to also consult files on the `main` branch. Include:
 
-- The sysext `.raw` image
+- The sysext `.raw` image, unless its license bars redistribution (nvidia-driver-support ships none and builds `nvidia.raw` on the user's host)
 - Checksum files (`.sha256`)
 - The install script itself (as a release asset)
 - Any metadata the install script needs, shipped as per-release assets rather than tracked in the source-of-truth versions file. For example, hailo8-support computes the firmware checksum at build time and uploads it as a `firmware.sha256` release asset, so the install script can verify firmware without consulting `main` or `tracked-versions.json`.
 
-### Human-gated promotion
+### Human-gated promotion, per train
 
-For sysexts that ship kernel modules, consider separating "build" from "promote":
+A pass on one TrueNAS train (25.10; from 26 on the major version alone, so 27 for every 27.x release) says nothing about another: the kernel, base system and middleware APIs differ. So the org repos gate each build per train, and installs never follow GitHub's Latest:
 
-1. Automated builds publish a release but do NOT mark it as "Latest"
-2. A human verifies the build on real hardware
-3. The human promotes to "Latest" via the GitHub UI
+1. Every build publishes a **pre-release** and opens a hardware-test issue (`preview-hardware-test` for a beta/RC train). hailo8-support, coral-pcie-support and memryx-mx3-support open one issue per build, for the train it was built for; the other four open one per supported train.
+2. A tester runs the issue's procedure on real hardware and closes it as **completed**. Closing it as not planned changes nothing.
+3. `promote.yml` runs on the close. It appends `<!-- verified-train: KEY -->` to the release notes and makes the pre-release a full release, in one update. Keep those together: a full release with no marker counts as approved for every train (that is how releases from before per-train sign-off stay installable), so even a moment between the two steps would expose the build to every train.
+4. `get.sh` installs the newest release whose notes carry the box's train marker (and, in the three kernel-module repos, that was built for the running kernel). It never reads Latest. `promote.yml` moves Latest to the newest signed-off build on any train, but that is cosmetic.
 
-This prevents an automated build from pushing a broken driver to users who rely on `releases/latest`.
+[How releases work](how-releases-work.md) explains this flow for users.
 
 ## Ecosystem directory
 
-Community projects building sysexts and drivers for TrueNAS SCALE (as of 2026-05-29):
+Community projects building sysexts and drivers for TrueNAS SCALE (as of 2026-12-18):
 
 ### truenas-community-sysexts org
 
 | Repo | Hardware | Description |
 |------|----------|-------------|
-| [coral-pcie-support](https://github.com/truenas-community-sysexts/coral-pcie-support) | Google Coral Edge TPU (PCIe/M.2) | Sysext driver package (gasket + apex kernel modules) with automated version tracking and CI/CD |
-| [hailo8-support](https://github.com/truenas-community-sysexts/hailo8-support) | Hailo-8 AI accelerator | Sysext driver package with automated version tracking and CI/CD |
-| [nvidia-mig-support](https://github.com/truenas-community-sysexts/nvidia-mig-support) | NVIDIA MIG (RTX PRO 6000 Blackwell) | Lightweight MIG-only sysext and optional full-driver replacement |
+| [cli-tools](https://github.com/truenas-community-sysexts/cli-tools) | None | Common command-line utilities missing from the stock image (btop, ncdu, yq, and more) |
+| [coral-pcie-support](https://github.com/truenas-community-sysexts/coral-pcie-support) | Google Coral Edge TPU (PCIe/M.2) | gasket + apex kernel modules, built per TrueNAS kernel |
+| [hailo8-support](https://github.com/truenas-community-sysexts/hailo8-support) | Hailo-8 AI accelerator | Kernel module, firmware and HailoRT userspace, built per TrueNAS kernel |
+| [memryx-mx3-support](https://github.com/truenas-community-sysexts/memryx-mx3-support) | MemryX MX3 (M.2) | Kernel module, firmware and the mxa-manager daemon, built per TrueNAS kernel |
+| [nvidia-driver-support](https://github.com/truenas-community-sysexts/nvidia-driver-support) | NVIDIA GPUs (Kepler and newer) | Replaces the stock `nvidia.raw` with a legacy, specific or custom driver built on the user's host |
+| [nvidia-mig-support](https://github.com/truenas-community-sysexts/nvidia-mig-support) | NVIDIA MIG (RTX PRO 6000 Blackwell) | Lightweight MIG-only sysext that layers on whatever NVIDIA driver is installed |
+| [prometheus-exporters](https://github.com/truenas-community-sysexts/prometheus-exporters) | None | Prometheus exporters (node, smartctl, nut, blackbox, snmp, ipmi) as systemd services |
 
 ### NVIDIA GPU driver sysexts
 
@@ -331,7 +334,6 @@ Community projects building sysexts and drivers for TrueNAS SCALE (as of 2026-05
 | [binary-person/truenas-nvidia-raw-builder](https://github.com/binary-person/truenas-nvidia-raw-builder) | Interactive install script with pre-built releases covering multiple TrueNAS and NVIDIA version combinations. |
 | [oxc/truenas-nvidia-legacy](https://github.com/oxc/truenas-nvidia-legacy) | Clean Dockerfile-based legacy driver builder with thorough depmod handling. |
 | [Renari/truenas-legacy-nvidia-driver](https://github.com/Renari/truenas-legacy-nvidia-driver) | Minimal wrapper around truenas/scale-build for producing legacy nvidia.raw via CI. |
-| [jbaznik/truenas-nvidia-drivers](https://github.com/jbaznik/truenas-nvidia-drivers) | Early legacy driver project with pre-built artifacts. |
 
 ### Other driver projects
 
