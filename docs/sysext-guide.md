@@ -284,7 +284,7 @@ Keep all tracked versions in one file (e.g., `.github/tracked-versions.json`) ra
 Put in the tag what decides whether a build can load, and end it with the workflow run number so every tag is unique and builds sort in order. The org repos use three shapes:
 
 - `k<kernel>-<driver><version>-r<run>` (hailo8-support, coral-pcie-support, memryx-mx3-support), e.g. `k6.12.105-gasket1.0-18.4-r14`. A kernel module only loads on the exact kernel it was built for, so a build is kernel-exact and the kernel leads the tag. `get.sh` only considers builds for the running kernel (`uname -r`).
-- `v<date>-r<run>` (cli-tools, prometheus-exporters), e.g. `v2026.12.18-r12`. These ship plain userspace binaries, so one release works on every TrueNAS version.
+- `v<date>-r<run>` (cli-tools, prometheus-exporters), e.g. `v2026.12.13-r17`. These ship plain userspace binaries, so one release works on every TrueNAS version.
 - `v<run>` (nvidia-driver-support, nvidia-mig-support). An nvidia-driver-support release is a snapshot of the install tooling and driver catalog, and the driver itself is built on the user's host. The MIG sysext is driver- and kernel-agnostic.
 
 None of them puts a TrueNAS version in the tag. Which TrueNAS train a build is approved for is recorded at sign-off, not at build time (see [Human-gated promotion, per train](#human-gated-promotion-per-train)).
