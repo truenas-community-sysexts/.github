@@ -51,7 +51,7 @@ So:
 - A signed-off build becomes a full release, whether it was tested on a stable train or a preview (beta/RC) one. A stable system still never installs a preview build.
 - GitHub's **Latest** badge marks the newest signed-off build on any train. The installers never select by it; they pick the newest build approved for your train.
 - Builds that were promoted before this scheme started count for every train. Nothing that used to install stopped installing.
-- A build rejected during testing (its issue closed as "not planned") is never installed on that train. Where a build has one issue per train, a pass on another train still releases it there.
+- A build rejected during testing (its issue closed as "not planned") is never installed on that train. Where a build has one issue per train, a pass on another train still releases it for that other train.
 
 ## When nothing is approved yet
 

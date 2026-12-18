@@ -60,7 +60,7 @@ If you don't have access to a repo's target hardware, that's fine, you can still
 
 ### How a build reaches users: per-train sign-off
 
-Every build is published as a **pre-release** and opens hardware-test issues for its TrueNAS trains (25.10, and 27 for every 27.x including RCs; TrueNAS 26 was renamed 27 at its first RC). hailo8-support, coral-pcie-support and memryx-mx3-support build per kernel, so each build gets one issue, for its own train; the other repos open one per supported train. Closing a train's issue as **completed** is the sign-off: it records that build as approved for that train, makes it a full release (whichever train it was tested on), and only then does it install on that train's systems. GitHub's **Latest** is the newest signed-off build on any train. Closing as **not planned** records nothing, so the build never installs on that train (a sign-off on another train still approves it there).
+Every build is published as a **pre-release** and opens hardware-test issues for its TrueNAS trains (25.10, and 27 for every 27.x including RCs; TrueNAS 26 was renamed 27 at its first RC). hailo8-support, coral-pcie-support and memryx-mx3-support build per kernel, so each build gets one issue, for its own train; the other repos open one per supported train. Closing a train's issue as **completed** is the sign-off: it records that build as approved for that train, makes it a full release (whichever train it was tested on), and only then does it install on that train's systems. GitHub's **Latest** is the newest signed-off build on any train. Closing as **not planned** records nothing, so the build never installs on that train (a sign-off on another train still approves it for that other train).
 
 A few consequences worth knowing:
 

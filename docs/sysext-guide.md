@@ -26,7 +26,7 @@ TrueNAS does not use the standard `systemd-sysext merge` path (`/var/lib/extensi
 
 TrueNAS's own sysexts live in `/usr/share/truenas/sysext-extensions/` instead. Only a sysext that replaces one of those needs to go there (see [Replacing a stock sysext](#replacing-a-stock-sysext-the-usr-swap)).
 
-Both `/etc/extensions/` and `/run/extensions/` are scanned by `systemd-sysext`, and projects in this org use both. nvidia-mig-support symlinks into `/etc/extensions/`; hailo8-support, coral-pcie-support, memryx-mx3-support, cli-tools and prometheus-exporters symlink into `/run/extensions/`. The two differ in how long the symlink lasts, and the difference matters more than it first appears -- see [Search-path persistence: reboots vs updates](#search-path-persistence-reboots-vs-updates) below.
+Both `/etc/extensions/` and `/run/extensions/` are scanned by `systemd-sysext`, and projects in this org use both. nvidia-driver-support (`/etc/extensions/nvidia.raw`) and nvidia-mig-support symlink into `/etc/extensions/`; hailo8-support, coral-pcie-support, memryx-mx3-support, cli-tools and prometheus-exporters symlink into `/run/extensions/`. The two differ in how long the symlink lasts, and the difference matters more than it first appears -- see [Search-path persistence: reboots vs updates](#search-path-persistence-reboots-vs-updates) below.
 
 ### Search-path persistence: reboots vs updates
 
@@ -218,9 +218,9 @@ Six of the seven org repos (all but nvidia-driver-support) use this:
    ```
 
 3. **The PREINIT script** runs on every boot (after ZFS pools mount, before apps start):
-   - Symlinks `/run/extensions/<name>.raw` (or `/etc/extensions/<name>.raw`) directly to the data-pool path. A reboot clears `/run`, and an update or major upgrade recreates `/etc`, so the link must be rebuilt rather than trusted.
-   - Runs `systemd-sysext refresh` + `ldconfig`
-   - Loads kernel modules or starts the sysext's units
+   - Rebuilds the symlink `/run/extensions/<name>.raw` (or `/etc/extensions/<name>.raw`) to the data-pool path if it is missing or stale. A reboot clears `/run`, and an update or major upgrade recreates `/etc`, so the link must be checked rather than trusted.
+   - Refreshes the merge (and runs `ldconfig` for shared libraries)
+   - Then loads kernel modules or starts units, if the sysext has any
 
 The PREINIT DB entry itself survives TrueNAS updates because it's stored in the middleware database, not on the filesystem.
 
@@ -232,9 +232,11 @@ The data-pool pattern only works for additive sysexts. If your sysext **replaces
 
 1. **At install time**, it saves the custom `nvidia.raw` to the data pool (`/mnt/<pool>/.config/nvidia-gpu/nvidia.raw`), toggles NVIDIA off through the middleware (see [NVIDIA-specific: toggle via middleware](#nvidia-specific-toggle-via-middleware)), unlocks `/usr`, and copies it over `/usr/share/truenas/sysext-extensions/nvidia.raw`.
 2. **An update brings the stock file back**, because `/usr` is replaced.
-3. **The PREINIT script** compares the SHA256 of the live `nvidia.raw` with the pool copy. If they differ, it unmerges, makes `/usr` writable, copies the pool copy back, restores readonly, relinks `/etc/extensions/nvidia.raw`, and merges.
+3. **The PREINIT script** compares the SHA256 of the live `nvidia.raw` with the pool copy, and treats a hash that failed to compute as a mismatch (two empty strings compare equal). If they differ, it unmerges, makes `/usr` writable, copies the pool copy back, restores readonly, relinks `/etc/extensions/nvidia.raw`, and merges.
 
-Treat a failed hash as a mismatch and restore: two empty strings compare equal, so a bare equality check skips the restore exactly when something is already wrong. Use the trap from [Install script best practices](#install-script-best-practices) in the PREINIT too, so a signal mid-restore never leaves `/usr` writable.
+Use the trap from [Install script best practices](#install-script-best-practices) in the PREINIT too, so a signal mid-restore never leaves `/usr` writable.
+
+Watch for kernel bumps. When a TrueNAS update changes the kernel, the new stock `nvidia.raw` matches the new kernel, but the pool copy was built for the old one. The hashes differ, so the restore puts the old-kernel image back over the working stock one, and the box has no working driver until the user rebuilds. Before restoring, check the kernel the pool image was built for against `uname -r`, and on a mismatch keep the stock file and tell the user to rebuild. nvidia-driver-support does not check first today: it restores, then finds no `nvidia.ko` for the running kernel and logs the rebuild command.
 
 ### Why PREINIT and not POSTINIT
 
@@ -300,14 +302,9 @@ Each release should carry everything needed for installation. An install script 
 
 ### Human-gated promotion, per train
 
-A pass on one TrueNAS train (25.10; from 26 on the major version alone, so 27 for every 27.x release) says nothing about another: the kernel, base system and middleware APIs differ. So the org repos gate each build per train, and installs never follow GitHub's Latest:
+A pass on one TrueNAS train (25.10; from 26 on the major version alone, so 27 for every 27.x release) says nothing about another: the kernel, base system and middleware APIs differ. So the org repos gate each build per train: every build starts as a pre-release with a hardware-test issue for each train it targets, a tester closing that issue as completed records the build as approved for that train, and `get.sh` installs only the newest build approved for the box's train, never GitHub's Latest.
 
-1. Every build publishes a **pre-release** and opens a hardware-test issue (`preview-hardware-test` for a beta/RC train). hailo8-support, coral-pcie-support and memryx-mx3-support open one issue per build, for the train it was built for; the other four open one per supported train.
-2. A tester runs the issue's procedure on real hardware and closes it as **completed**. Closing it as not planned changes nothing.
-3. `promote.yml` runs on the close. It appends `<!-- verified-train: KEY -->` to the release notes and makes the pre-release a full release, in one update. Keep those together: a full release with no marker counts as approved for every train (that is how releases from before per-train sign-off stay installable), so even a moment between the two steps would expose the build to every train.
-4. `get.sh` installs the newest release whose notes carry the box's train marker (and, in the three kernel-module repos, that was built for the running kernel). It never reads Latest. `promote.yml` moves Latest to the newest signed-off build on any train, but that is cosmetic.
-
-[How releases work](how-releases-work.md) explains this flow for users.
+[How releases work](how-releases-work.md) covers the details.
 
 ## Ecosystem directory
 
