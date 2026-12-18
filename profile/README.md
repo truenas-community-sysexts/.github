@@ -1,14 +1,14 @@
 # What are community sysexts?
 
-Community-maintained [systemd-sysext](https://www.freedesktop.org/software/systemd/man/systemd-sysext.html) packages extend [TrueNAS](https://www.truenas.com/) with hardware support (drivers) and tooling (apps) that isn't shipped in the stock image, without modifying the immutable root filesystem. This allows us to support drivers and some application types to appear as installed without needing the system to have ever been put in developer mode. Its simple to remove sysexts in an emergency by deleting their symlinks. Though each sysext provided by this org has install and unistall tooling via scripts.
+Community-maintained [systemd-sysext](https://www.freedesktop.org/software/systemd/man/systemd-sysext.html) packages extend [TrueNAS](https://www.truenas.com/) with hardware support (drivers) and tooling (apps) that isn't shipped in the stock image, without modifying the immutable root filesystem. This allows us to support drivers and some application types to appear as installed without needing the system to have ever been put in developer mode. It's simple to remove sysexts in an emergency by deleting their symlinks. Though each sysext provided by this org has install and uninstall tooling via scripts.
 
 Each sysext lives in its own repo with its own install scripts, build pipeline, and release cadence.
 
 The goal is to have a common tooling and approach so multiple community sysexts can be installed at any time.  We welcome contributions from all. 
 
-This org will not create or distribute artefacts that contain non-open code or binaries.  If a sysext requires proriteray files then the nstall scripts will download neeed files automatically as permitted by the license you have with the vendor or let you provide binaries as per your license agreement with any vendor.
+This org will not create or distribute artefacts that contain non-open code or binaries.  If a sysext requires proprietary files then the install scripts will download needed files automatically as permitted by the license you have with the vendor or let you provide binaries as per your license agreement with any vendor.
 
-This project is not affilated with, or endorsed by ixsystems/truenas in anyway.
+This project is not affiliated with, or endorsed by ixsystems/truenas in any way.
 
 ## Active sysexts provided by this org
 
@@ -35,7 +35,6 @@ Sign-off is per TrueNAS release line, so a test on 27 releases the build to 27 s
 - [binary-person/truenas-nvidia-raw-builder](https://github.com/binary-person/truenas-nvidia-raw-builder) - Interactive script with pre-built releases for multiple TrueNAS/NVIDIA version combos
 - [oxc/truenas-nvidia-legacy](https://github.com/oxc/truenas-nvidia-legacy) - Dockerfile-based legacy driver builder with good depmod handling
 - [Renari/truenas-legacy-nvidia-driver](https://github.com/Renari/truenas-legacy-nvidia-driver) - Minimal wrapper around truenas/scale-build for legacy nvidia.raw via CI
-- [jbaznik/truenas-nvidia-drivers](https://github.com/jbaznik/truenas-nvidia-drivers) - Early legacy driver project with pre-built artifacts
 
 ### Not sysext, but related:
 
